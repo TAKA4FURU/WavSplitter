@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WavSplitter — WAVをマーカーで分割</title>
+<style>
+  :root{
+    --bg:#16181d; --panel:#1f2229; --panel2:#262a33; --line:#343a46; --text:#e6e8ec; --sub:#9aa3b2;
+    --accent:#4fb3ff; --marker:#ffb547; --sel:#ff6b9a; --play:#ff4d4d; --ok:#5fd38d; --wave:#5ec8a8;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI","Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;font-size:13px}
+  button,input,textarea,select{font:inherit;color:inherit}
+  button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+  button:hover:not(:disabled){border-color:var(--accent)}
+  button:disabled{opacity:.4;cursor:default}
+  button.primary{background:#1d5d8f;border-color:#2a7cbd}
+  button.big{padding:8px 16px;font-size:14px}
+  input[type=text],input[type=number],textarea{background:#12141a;border:1px solid var(--line);border-radius:5px;padding:4px 6px}
+  input[type=text]:focus,input[type=number]:focus,textarea:focus{outline:none;border-color:var(--accent)}
+  .app{display:flex;flex-direction:column;height:100%}
+  header{display:flex;align-items:center;gap:12px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0;letter-spacing:.5px}
+  header h1 small{color:var(--sub);font-weight:normal;font-size:11px;margin-left:6px}
+  #fileInfo{color:var(--sub);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .transport{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .time{font-family:Consolas,"Courier New",monospace;font-size:16px;min-width:230px}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+  label.chk{display:flex;align-items:center;gap:4px;color:var(--sub)}
+  .waveWrap{position:relative;background:#101217;border-bottom:1px solid var(--line)}
+  #wave{display:block;width:100%;height:230px;cursor:crosshair}
+  #overview{display:block;width:100%;height:46px;cursor:pointer;border-top:1px solid var(--line)}
+  .drop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--sub);pointer-events:none}
+  .drop b{color:var(--text);font-size:16px}
+  .main{flex:1;display:flex;min-height:0}
+  .tableWrap{flex:1;overflow:auto;min-width:0}
+  table{border-collapse:collapse;width:100%}
+  th,td{padding:3px 6px;border-bottom:1px solid #2a2f3a;text-align:left;white-space:nowrap}
+  th{position:sticky;top:0;background:var(--panel);color:var(--sub);font-weight:normal;z-index:1}
+  td.num{color:var(--sub);text-align:right;width:34px}
+  td.mono,input.mono{font-family:Consolas,"Courier New",monospace}
+  input.tin{width:112px}
+  input.nameIn{width:100%;min-width:160px}
+  td.out{color:var(--sub);max-width:260px;overflow:hidden;text-overflow:ellipsis}
+  tr.cur td{background:#203040}
+  tr.selrow td{background:#3a2433}
+  tr.skip td{opacity:.45}
+  td .mini{padding:1px 7px}
+  .side{width:340px;flex:none;border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:10px;display:flex;flex-direction:column;gap:14px}
+  .box h3{margin:0 0 6px;font-size:13px;color:var(--accent)}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .note{color:var(--sub);font-size:12px;line-height:1.5}
+  .warn{color:#ffcf6b}
+  textarea#bulk{width:100%;height:150px;resize:vertical;font-family:Consolas,"Courier New","Yu Gothic UI",monospace}
+  .keys{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;color:var(--sub)}
+  .keys kbd{font-family:Consolas,monospace;background:#12141a;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--text);white-space:nowrap}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:10}
+  .modal.show{display:flex}
+  .modal .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:440px}
+  .bar{height:10px;background:#12141a;border-radius:5px;overflow:hidden;margin:10px 0}
+  .bar div{height:100%;width:0;background:var(--accent)}
+  #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2b3240;border:1px solid var(--line);padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+  #toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>WavSplitter<small>v1.0</small></h1>
+    <button id="btnOpen" class="primary">WAVを開く</button>
+    <input type="file" id="fileIn" accept=".wav,audio/wav,audio/x-wav" hidden>
+    <span id="fileInfo">ファイルが開かれていません（この画面にWAVをドラッグ＆ドロップしても開けます）</span>
+  </header>
+
+  <div class="transport">
+    <button id="btnPlay" title="再生／一時停止（Space）" disabled>▶ 再生</button>
+    <button id="btnHome" title="先頭へ（Home）" disabled>⏮</button>
+    <span class="time" id="timeDisp">0:00:00.000 / 0:00:00.000</span>
+    <div class="sep"></div>
+    <button id="btnMark" class="primary" title="再生位置にマーカーを置く（M）" disabled>＋ マーカー (M)</button>
+    <label class="chk" title="キーを押すのが少し遅れる分を補正します（再生中にMで打ったときのみ）">反応補正
+      <input type="number" id="latency" value="0" min="0" max="2000" step="10" style="width:64px"> ms 前に置く</label>
+    <div class="sep"></div>
+    <button id="zoomIn" title="拡大（+ / マウスホイール）" disabled>＋拡大</button>
+    <button id="zoomOut" title="縮小（-）" disabled>－縮小</button>
+    <button id="zoomFit" title="全体表示（0）" disabled>全体</button>
+    <label class="chk"><input type="checkbox" id="follow" checked> 再生位置を追従</label>
+    <div class="sep"></div>
+    <button id="btnUndo" title="元に戻す（Ctrl+Z）" disabled>↶ 戻す</button>
+    <button id="btnRedo" title="やり直す（Ctrl+Y）" disabled>↷ やり直す</button>
+  </div>
+
+  <div class="waveWrap" id="waveWrap">
+    <canvas id="wave"></canvas>
+    <canvas id="overview"></canvas>
+    <div class="drop" id="dropHint"><b>WAVファイルをここにドロップ</b><span>または左上の「WAVを開く」</span><span>※ファイルはどこにも送信されず、このパソコンの中だけで処理されます</span></div>
+  </div>
+
+  <div class="main">
+    <div class="tableWrap">
+      <table>
+        <thead><tr><th>#</th><th>開始</th><th>終了</th><th>長さ</th><th style="width:40%">名前</th><th>出力ファイル名</th><th>試聴</th><th>書出</th><th></th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div class="note" id="tableNote" style="padding:8px 10px"></div>
+    </div>
+
+    <div class="side">
+      <div class="box">
+        <h3>① 時間を入力してマーカー追加</h3>
+        <div class="row">
+          <input type="text" id="timeIn" class="mono" placeholder="例 0:12:34.500" style="width:150px">
+          <button id="btnAddTime" disabled>追加</button>
+        </div>
+        <div class="note">「1:02:03.5」「12:34」「754.2（秒）」の形で入力できます。時刻は表の「開始」欄でも直せます。</div>
+      </div>
+
+      <div class="box">
+        <h3>② 名前の一括設定</h3>
+        <textarea id="bulk" placeholder="1行に1つずつ名前を貼り付け&#10;例：&#10;01_オープニング&#10;02_第1章&#10;03_第2章"></textarea>
+        <div class="row" style="margin-top:6px">
+          <button id="btnAssign">上から順に割り当て</button>
+          <button id="btnPull">今の名前をここに出す</button>
+        </div>
+        <div class="note" id="nameCount"></div>
+        <div class="note">名前は「区間1, 2, 3…」の順に上から割り当てます。マーカーを置く前に貼っておいても大丈夫です。</div>
+      </div>
+
+      <div class="box">
+        <h3>③ 書き出し（WAV）</h3>
+        <label class="chk"><input type="checkbox" id="prefixNum"> 名前の先頭に連番を付ける（01_名前）</label>
+        <div class="row" style="margin-top:8px">
+          <button id="btnExport" class="primary big" disabled>フォルダを選んで書き出し</button>
+        </div>
+        <div class="note">元のWAVと同じ音質（サンプルレート・ビット数・チャンネル数）のまま切り出します。名前が空の区間は「元ファイル名_01」になります。</div>
+      </div>
+
+      <div class="box">
+        <h3>作業の保存</h3>
+        <div class="row">
+          <button id="btnSaveProj" disabled>マーカーと名前を保存</button>
+          <button id="btnLoadProj">読み込み</button>
+          <input type="file" id="projIn" accept=".json" hidden>
+        </div>
+        <div class="note">作業内容はこのパソコン（ブラウザ）にも自動保存され、同じWAVを開き直すと復元されます。</div>
+      </div>
+
+      <div class="box">
+        <h3>操作キー</h3>
+        <div class="keys">
+          <kbd>Space</kbd><span>再生／一時停止</span>
+          <kbd>M</kbd><span>再生位置にマーカー</span>
+          <kbd>ルーラーをクリック</kbd><span>その位置にマーカー</span>
+          <kbd>波形をダブルクリック</kbd><span>その位置にマーカー</span>
+          <kbd>波形をクリック</kbd><span>再生位置を移動</span>
+          <kbd>波形をドラッグ</kbd><span>表示を左右に動かす</span>
+          <kbd>マーカーをドラッグ</kbd><span>位置の微調整</span>
+          <kbd>ホイール</kbd><span>マウス位置で拡大／縮小</span>
+          <kbd>← →</kbd><span>5秒戻る／進む（Shiftで1秒）</span>
+          <kbd>Alt + ← →</kbd><span>選択マーカーを10ms動かす（Shiftで1ms）</span>
+          <kbd>[ ]</kbd><span>前／次のマーカーへ移動</span>
+          <kbd>Delete</kbd><span>選択マーカーを削除</span>
+          <kbd>Ctrl+Z / Ctrl+Y</kbd><span>元に戻す／やり直す</span>
+          <kbd>Ctrl+S</kbd><span>作業を保存</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="card">
+    <div id="mTitle" style="font-size:15px;font-weight:bold">書き出し中…</div>
+    <div class="bar"><div id="mBar"></div></div>
+    <div class="note" id="mText"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button id="mCancel">中止</button>
+      <button id="mClose" style="display:none">閉じる</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+/*CORE-START*/
+// ===== 純粋な処理（テストでも使う部分） =====
+const WAV = {
+  // ヘッダーを読む。read(start, len) は DataView を返す非同期関数
+  async parse(read, fileSize) {
+    const h = await read(0, 12);
+    const tag = (dv, o) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o+1), dv.getUint8(o+2), dv.getUint8(o+3));
+    if (tag(h,0) !== 'RIFF' || tag(h,8) !== 'WAVE') {
+      if (tag(h,0) === 'RF64') throw new Error('RF64形式（4GB超のWAV）には未対応です');
+      throw new Error('WAVファイルではないようです');
+    }
+    let off = 12, fmt = null, fmtRaw = null, dataStart = -1, dataSize = 0;
+    while (off + 8 <= fileSize) {
+      const ch = await read(off, 8);
+      const id = tag(ch, 0); const size = ch.getUint32(4, true);
+      if (id === 'fmt ') {
+        const dv = await read(off + 8, Math.min(size, 64));
+        fmtRaw = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength).slice();
+        let format = dv.getUint16(0, true);
+        if (format === 0xFFFE && size >= 26) format = dv.getUint16(24, true);
+        fmt = { format, channels: dv.getUint16(2, true), sampleRate: dv.getUint32(4, true),
+                blockAlign: dv.getUint16(12, true), bits: dv.getUint16(14, true) };
+      } else if (id === 'data') {
+        dataStart = off + 8;
+        dataSize = size;
+        if (size === 0xFFFFFFFF || dataStart + size > fileSize) dataSize = fileSize - dataStart;
+        if (fmt) break;
+      }
+      off += 8 + size + (size & 1);
+    }
+    if (!fmt) throw new Error('fmt チャンクが見つかりません');
+    if (dataStart < 0) throw new Error('data チャンクが見つかりません');
+    const ok = (fmt.format === 1 && [8,16,24,32].includes(fmt.bits)) || (fmt.format === 3 && [32,64].includes(fmt.bits));
+    if (!ok) throw new Error(`未対応の形式です（format=${fmt.format}, ${fmt.bits}bit）`);
+    if (!fmt.blockAlign) fmt.blockAlign = fmt.channels * fmt.bits / 8;
+    const frames = Math.floor(dataSize / fmt.blockAlign);
+    return { ...fmt, fmtRaw, dataStart, dataSize: frames * fmt.blockAlign, frames, duration: frames / fmt.sampleRate };
+  },
+
+  // 分割したWAV用のヘッダー（元の fmt チャンクをそのまま使う）
+  header(fmtRaw, dataBytes) {
+    const fmtLen = fmtRaw.length, fmtPad = fmtLen & 1, dataPad = dataBytes & 1;
+    const headLen = 12 + 8 + fmtLen + fmtPad + 8;
+    const buf = new ArrayBuffer(headLen); const dv = new DataView(buf); const u8 = new Uint8Array(buf);
+    const put = (o, s) => { for (let i = 0; i < 4; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    put(0, 'RIFF'); dv.setUint32(4, headLen - 8 + dataBytes + dataPad, true); put(8, 'WAVE');
+    put(12, 'fmt '); dv.setUint32(16, fmtLen, true); u8.set(fmtRaw, 20);
+    const d = 20 + fmtLen + fmtPad; put(d, 'data'); dv.setUint32(d + 4, dataBytes, true);
+    return { head: u8, pad: dataPad };
+  },
+
+  // マーカー（フレーム番号）から区間を作る
+  segments(markers, totalFrames) {
+    const b = [0, ...markers, totalFrames], out = [];
+    for (let i = 0; i < b.length - 1; i++) out.push({ start: b[i], end: b[i+1] });
+    return out;
+  },
+
+  // 出力ファイル名を決める（禁止文字の置換・重複回避）
+  fileNames(segCount, names, base, prefixNum) {
+    const digits = Math.max(2, String(segCount).length), used = new Map(), out = [];
+    for (let i = 0; i < segCount; i++) {
+      const n = String(i + 1).padStart(digits, '0');
+      let name = (names[i] || '').trim();
+      if (!name) name = `${base}_${n}`;
+      else if (prefixNum) name = `${n}_${name}`;
+      name = name.replace(/\.wav$/i, '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '');
+      if (!name) name = `${base}_${n}`;
+      let final = name, k = 2;
+      while (used.has(final.toLowerCase())) final = `${name} (${k++})`;
+      used.set(final.toLowerCase(), true);
+      out.push(final + '.wav');
+    }
+    return out;
+  }
+};
+
+function fmtTime(sec) {
+  if (!isFinite(sec) || sec < 0) sec = 0;
+  const ms = Math.round(sec * 1000);
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, r = ms % 1000;
+  return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(r).padStart(3,'0')}`;
+}
+function parseTime(str) {
+  str = String(str).trim().replace(/：/g, ':').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  if (!/^\d+(:\d+){0,2}(\.\d+)?$/.test(str)) return NaN;
+  const parts = str.split(':').map(Number);
+  let sec = 0; for (const p of parts) sec = sec * 60 + p;
+  return sec;
+}
+/*CORE-END*/
+
+// ===== 状態 =====
+const $ = id => document.getElementById(id);
+let file = null, info = null, audio = null, audioURL = null;
+let markers = [];          // フレーム番号（昇順）
+let names = [];            // 区間ごとの名前（上から順）
+let skips = [];            // 区間ごとの「書き出さない」
+let sel = -1;              // 選択中のマーカー番号
+let undoStack = [], redoStack = [];
+let playhead = 0;          // 秒
+const BUCKET = 256;        // 波形の基本解像度（256サンプルごとに最小/最大）
+let peakMin = null, peakMax = null, peaksDone = 0, analyzing = false;
+let viewStart = 0, viewDur = 60;  // 表示範囲（秒）
+let detail = null, detailToken = 0;
+let waveDirty = true, ovDirty = true;
+
+// ===== ファイル読み込み =====
+$('btnOpen').onclick = () => $('fileIn').click();
+$('fileIn').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = [...e.dataTransfer.files];
+  const wav = f.find(x => /\.wav$/i.test(x.name)); const js = f.find(x => /\.json$/i.test(x.name));
+  if (wav) openFile(wav); else if (js) loadProject(js);
+});
+
+const readFrom = f => async (start, len) => new DataView(await f.slice(start, start + len).arrayBuffer());
+
+async function openFile(f) {
+  let inf;
+  try { inf = await WAV.parse(readFrom(f), f.size); }
+  catch (err) { alert('開けませんでした：' + err.message); return; }
+  if (audio) { audio.pause(); URL.revokeObjectURL(audioURL); }
+  const hadFile = !!file;
+  file = f; info = inf;
+  audioURL = URL.createObjectURL(f);
+  audio = new Audio(audioURL); audio.preload = 'auto';
+  audio.onended = () => updatePlayBtn(); audio.onpause = updatePlayBtn; audio.onplay = updatePlayBtn;
+  markers = []; if (hadFile) names = []; skips = []; sel = -1; undoStack = []; redoStack = []; playhead = 0;
+  restoreAuto();
+  $('fileInfo').textContent = `${f.name}　｜　${fmtTime(info.duration)}　｜　${info.sampleRate} Hz・${info.bits}bit${info.format===3?' float':''}・${info.channels}ch　｜　${(f.size/1048576).toFixed(1)} MB`;
+  $('dropHint').style.display = 'none';
+  document.querySelectorAll('button:disabled').forEach(b => { if (!['btnUndo','btnRedo'].includes(b.id)) b.disabled = false; });
+  viewStart = 0; viewDur = info.duration;
+  refreshAll();
+  analyzePeaks();
+}
+
+// 波形の解析（ファイルを少しずつ読む）
+async function analyzePeaks() {
+  const myFile = file, inf = info;
+  const nb = Math.ceil(inf.frames / BUCKET);
+  peakMin = new Float32Array(nb).fill(1); peakMax = new Float32Array(nb).fill(-1);
+  peaksDone = 0; analyzing = true;
+  const chunkFrames = BUCKET * 8192;
+  for (let f0 = 0; f0 < inf.frames; f0 += chunkFrames) {
+    if (file !== myFile) return;
+    const nf = Math.min(chunkFrames, inf.frames - f0);
+    const ab = await myFile.slice(inf.dataStart + f0 * inf.blockAlign, inf.dataStart + (f0 + nf) * inf.blockAlign).arrayBuffer();
+    scanMinMax(ab, inf, BUCKET, peakMin, peakMax, f0 / BUCKET);
+    peaksDone = (f0 + nf) / inf.frames;
+    waveDirty = ovDirty = true;
+    await new Promise(r => setTimeout(r, 0));
+  }
+  analyzing = false; waveDirty = ovDirty = true;
+}
+
+// バイト列を読み、fpb フレームごとの最小/最大を出す
+function scanMinMax(ab, inf, fpb, outMin, outMax, binBase) {
+  const ch = inf.channels, nFrames = Math.floor(ab.byteLength / inf.blockAlign);
+  let cur = -1, mn = 1, mx = -1;
+  const flush = () => { if (cur >= 0 && cur < outMin.length) { if (mn < outMin[cur]) outMin[cur] = mn; if (mx > outMax[cur]) outMax[cur] = mx; } };
+  let get;
+  const stride = inf.blockAlign;
+  if (inf.format === 3 && inf.bits === 32) { const a = new Float32Array(ab, 0, nFrames * stride / 4); const st = stride / 4; get = (f, c) => a[f*st + c]; }
+  else if (inf.format === 3) { const a = new Float64Array(ab, 0, nFrames * stride / 8); const st = stride / 8; get = (f, c) => a[f*st + c]; }
+  else if (inf.bits === 16) { const a = new Int16Array(ab, 0, nFrames * stride / 2); const st = stride / 2; get = (f, c) => a[f*st + c] / 32768; }
+  else if (inf.bits === 32) { const a = new Int32Array(ab, 0, nFrames * stride / 4); const st = stride / 4; get = (f, c) => a[f*st + c] / 2147483648; }
+  else if (inf.bits === 24) { const a = new Uint8Array(ab); get = (f, c) => { const o = f*stride + c*3; return (((a[o] | a[o+1] << 8 | a[o+2] << 16) << 8) >> 8) / 8388608; }; }
+  else { const a = new Uint8Array(ab); get = (f, c) => (a[f*stride + c] - 128) / 128; }
+  for (let f = 0; f < nFrames; f++) {
+    const b = binBase + Math.floor(f / fpb);
+    if (b !== cur) { flush(); cur = b; mn = 1; mx = -1; }
+    for (let c = 0; c < ch; c++) { const v = get(f, c); if (v < mn) mn = v; if (v > mx) mx = v; }
+  }
+  flush();
+}
+
+// 拡大したときは、その範囲だけファイルから細かく読み直す
+function requestDetail(W) {
+  const spp = viewDur / W * info.sampleRate;
+  const key = `${viewStart}|${viewDur}|${W}`;
+  if (detail && detail.key === key) return;
+  const token = ++detailToken, myFile = file, inf = info, vs = viewStart;
+  setTimeout(async () => {
+    if (token !== detailToken || file !== myFile) return;
+    const startF = Math.max(0, Math.floor(vs * inf.sampleRate));
+    const endF = Math.min(inf.frames, Math.ceil(startF + W * spp) + 1);
+    if (endF <= startF) return;
+    const ab = await myFile.slice(inf.dataStart + startF * inf.blockAlign, inf.dataStart + endF * inf.blockAlign).arrayBuffer();
+    if (token !== detailToken) return;
+    const mins = new Float32Array(W + 2).fill(1), maxs = new Float32Array(W + 2).fill(-1);
+    const off = (startF - vs * inf.sampleRate) / spp; // 画面左端からのずれ
+    scanMinMax(ab, inf, spp, mins, maxs, 0);
+    detail = { key, mins, maxs, off }; waveDirty = true;
+  }, 60);
+}
+
+// ===== 描画 =====
+const wave = $('wave'), ov = $('overview');
+const wctx = wave.getContext('2d'), octx = ov.getContext('2d');
+const waveCache = document.createElement('canvas'), ovCache = document.createElement('canvas');
+const RULER = 24;
+let dpr = 1;
+
+function sizeCanvases() {
+  dpr = window.devicePixelRatio || 1;
+  for (const [c, cache] of [[wave, waveCache], [ov, ovCache]]) {
+    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = cache.width = w; c.height = cache.height = h; waveDirty = ovDirty = true; }
+  }
+}
+window.addEventListener('resize', () => { sizeCanvases(); });
+
+const secToX = s => (s - viewStart) / viewDur * wave.clientWidth;
+const xToSec = x => viewStart + x / wave.clientWidth * viewDur;
+
+function columnMinMax(x, spp, W) {
+  // 基本解像度のピークから1ピクセル分の最小/最大を出す
+  const f0 = (viewStart * info.sampleRate) + x * spp, f1 = f0 + spp;
+  let b0 = Math.floor(f0 / BUCKET), b1 = Math.max(b0 + 1, Math.ceil(f1 / BUCKET));
+  if (b0 < 0) b0 = 0; if (b1 > peakMin.length) b1 = peakMin.length;
+  let mn = 1, mx = -1;
+  for (let b = b0; b < b1; b++) { if (peakMin[b] < mn) mn = peakMin[b]; if (peakMax[b] > mx) mx = peakMax[b]; }
+  return [mn, mx];
+}
+
+function renderWaveCache() {
+  const W = wave.clientWidth, H = wave.clientHeight, c = waveCache.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#101217'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#181b22'; c.fillRect(0, 0, W, RULER);
+  if (!info) return;
+  const top = RULER, hh = H - RULER, mid = top + hh / 2;
+  // 区間の色分け
+  const segs = WAV.segments(markers, info.frames);
+  segs.forEach((s, i) => {
+    const x0 = secToX(s.start / info.sampleRate), x1 = secToX(s.end / info.sampleRate);
+    if (x1 < 0 || x0 > W) return;
+    c.fillStyle = skips[i] ? 'rgba(80,80,80,.18)' : (i % 2 ? 'rgba(79,179,255,.06)' : 'rgba(255,181,71,.04)');
+    c.fillRect(Math.max(0, x0), top, Math.min(W, x1) - Math.max(0, x0), hh);
+  });
+  // 目盛り
+  const steps = [0.01,0.05,0.1,0.5,1,2,5,10,15,30,60,120,300,600,900,1800,3600];
+  const step = steps.find(s => s / viewDur * W >= 90) || 3600;
+  c.fillStyle = '#7d8696'; c.strokeStyle = '#2b303b'; c.font = '11px Consolas,monospace'; c.lineWidth = 1;
+  for (let t = Math.floor(viewStart / step) * step; t <= viewStart + viewDur; t += step) {
+    const x = Math.round(secToX(t)) + .5;
+    c.beginPath(); c.moveTo(x, RULER - 7); c.lineTo(x, H); c.stroke();
+    let label = fmtTime(t); if (step >= 1) label = label.replace(/\.\d+$/, '');
+    c.fillText(label, x + 3, 12);
+  }
+  // 中心線
+  c.strokeStyle = '#2b303b'; c.beginPath(); c.moveTo(0, mid + .5); c.lineTo(W, mid + .5); c.stroke();
+  // 波形
+  if (!peakMin) return;
+  const spp = viewDur / W * info.sampleRate;
+  const useDetail = spp < BUCKET;
+  if (useDetail) requestDetail(W);
+  const dOK = useDetail && detail && detail.key === `${viewStart}|${viewDur}|${W}`;
+  c.fillStyle = '#5ec8a8';
+  const endX = Math.min(W, secToX(info.duration));
+  for (let x = Math.max(0, Math.floor(secToX(0))); x < endX; x++) {
+    let mn, mx;
+    if (dOK) { const i = Math.round(x - detail.off); mn = detail.mins[i]; mx = detail.maxs[i]; if (mn === undefined || mn > mx) continue; }
+    else { [mn, mx] = columnMinMax(x, spp, W); if (mn > mx) continue; }
+    const y0 = mid - mx * hh / 2 * 0.95, y1 = mid - mn * hh / 2 * 0.95;
+    c.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+  }
+}
+
+function renderOvCache() {
+  const W = ov.clientWidth, H = ov.clientHeight, c = ovCache.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#0c0e12'; c.fillRect(0, 0, W, H);
+  if (!info || !peakMin) return;
+  const per = peakMin.length / W, mid = H / 2;
+  c.fillStyle = '#3d7f6d';
+  for (let x = 0; x < W; x++) {
+    const b0 = Math.floor(x * per), b1 = Math.max(b0 + 1, Math.floor((x + 1) * per));
+    let mn = 1, mx = -1;
+    for (let b = b0; b < b1 && b < peakMin.length; b++) { if (peakMin[b] < mn) mn = peakMin[b]; if (peakMax[b] > mx) mx = peakMax[b]; }
+    if (mn > mx) continue;
+    c.fillRect(x, mid - mx * mid * .9, 1, Math.max(1, (mx - mn) * mid * .9));
+  }
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  sizeCanvases();
+  if (audio && !audio.paused) {
+    playhead = audio.currentTime;
+    if ($('follow').checked && info && !dragging) {
+      if (playhead > viewStart + viewDur * 0.98 || playhead < viewStart) { viewStart = clampView(playhead - viewDur * 0.05); waveDirty = true; }
+    }
+    highlightCurrentRow();
+  }
+  if (waveDirty) { renderWaveCache(); waveDirty = false; }
+  if (ovDirty) { renderOvCache(); ovDirty = false; }
+  const W = wave.clientWidth, H = wave.clientHeight;
+  wctx.setTransform(1, 0, 0, 1, 0, 0); wctx.drawImage(waveCache, 0, 0);
+  wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (info) {
+    // マーカー
+    wctx.font = 'bold 11px Consolas,monospace';
+    markers.forEach((m, i) => {
+      const x = Math.round(secToX(m / info.sampleRate)) + .5;
+      if (x < -40 || x > W + 40) return;
+      const col = i === sel ? '#ff6b9a' : '#ffb547';
+      wctx.strokeStyle = col; wctx.lineWidth = i === sel ? 2 : 1;
+      wctx.beginPath(); wctx.moveTo(x, RULER - 2); wctx.lineTo(x, H); wctx.stroke();
+      const label = String(i + 2); const tw = wctx.measureText(label).width + 8;
+      wctx.fillStyle = col; wctx.fillRect(x, RULER - 18, tw, 15);
+      wctx.fillStyle = '#16181d'; wctx.fillText(label, x + 4, RULER - 7);
+    });
+    // 再生位置
+    const px = Math.round(secToX(playhead)) + .5;
+    wctx.strokeStyle = '#ff4d4d'; wctx.lineWidth = 1.5; wctx.beginPath(); wctx.moveTo(px, 0); wctx.lineTo(px, H); wctx.stroke();
+    if (dragging && dragging.type === 'marker') {
+      wctx.fillStyle = 'rgba(0,0,0,.75)'; wctx.fillRect(dragging.x + 8, RULER + 4, 104, 18);
+      wctx.fillStyle = '#fff'; wctx.font = '12px Consolas,monospace';
+      wctx.fillText(fmtTime(markers[sel] / info.sampleRate), dragging.x + 12, RULER + 17);
+    }
+    if (analyzing) {
+      wctx.fillStyle = 'rgba(0,0,0,.6)'; wctx.fillRect(W - 190, RULER + 6, 180, 20);
+      wctx.fillStyle = '#9ad'; wctx.font = '12px sans-serif';
+      wctx.fillText(`波形を解析中… ${Math.floor(peaksDone * 100)}%`, W - 180, RULER + 20);
+    }
+  }
+  // 全体表示
+  const OW = ov.clientWidth, OH = ov.clientHeight;
+  octx.setTransform(1, 0, 0, 1, 0, 0); octx.drawImage(ovCache, 0, 0);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (info) {
+    const k = OW / info.duration;
+    octx.fillStyle = 'rgba(79,179,255,.15)'; octx.strokeStyle = 'rgba(79,179,255,.7)';
+    octx.fillRect(viewStart * k, 0, Math.max(2, viewDur * k), OH); octx.strokeRect(viewStart * k + .5, .5, Math.max(2, viewDur * k) - 1, OH - 1);
+    octx.fillStyle = '#ffb547';
+    markers.forEach((m, i) => { octx.fillStyle = i === sel ? '#ff6b9a' : '#ffb547'; octx.fillRect(Math.round(m / info.sampleRate * k), 0, 1, OH); });
+    octx.fillStyle = '#ff4d4d'; octx.fillRect(Math.round(playhead * k), 0, 2, OH);
+    $('timeDisp').textContent = `${fmtTime(playhead)} / ${fmtTime(info.duration)}`;
+  }
+}
+requestAnimationFrame(frame);
+
+// ===== 表示範囲 =====
+function clampView(s) { return Math.max(0, Math.min(s, Math.max(0, info.duration - viewDur))); }
+function zoomAt(factor, atSec) {
+  if (!info) return;
+  const minDur = Math.max(0.02, wave.clientWidth * 2 / info.sampleRate);
+  const nd = Math.min(info.duration, Math.max(minDur, viewDur * factor));
+  const ratio = (atSec - viewStart) / viewDur;
+  viewDur = nd; viewStart = clampView(atSec - ratio * nd); waveDirty = true;
+}
+function centerOn(sec) { viewStart = clampView(sec - viewDur / 2); waveDirty = true; }
+$('zoomIn').onclick = () => zoomAt(0.5, playhead >= viewStart && playhead <= viewStart + viewDur ? playhead : viewStart + viewDur / 2);
+$('zoomOut').onclick = () => zoomAt(2, viewStart + viewDur / 2);
+$('zoomFit').onclick = () => { viewStart = 0; viewDur = info.duration; waveDirty = true; };
+
+wave.addEventListener('wheel', e => {
+  if (!info) return; e.preventDefault();
+  const rect = wave.getBoundingClientRect(), at = xToSec(e.clientX - rect.left);
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
+    const d = (e.shiftKey ? e.deltaY : e.deltaX) || e.deltaX;
+    viewStart = clampView(viewStart + d / wave.clientWidth * viewDur); waveDirty = true;
+  } else zoomAt(e.deltaY > 0 ? 1.25 : 0.8, at);
+}, { passive: false });
+
+// ===== マウス操作 =====
+let dragging = null;
+function hitMarker(x) {
+  let best = -1, bd = 6;
+  markers.forEach((m, i) => { const d = Math.abs(secToX(m / info.sampleRate) - x); if (d <= bd) { bd = d; best = i; } });
+  return best;
+}
+wave.addEventListener('mousedown', e => {
+  if (!info || e.button !== 0) return;
+  const rect = wave.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const hit = hitMarker(x);
+  if (hit >= 0) {
+    sel = hit; pushUndo();
+    dragging = { type: 'marker', x, moved: false };
+    renderTable(); return;
+  }
+  if (y < RULER) { addMarkerAt(Math.round(xToSec(x) * info.sampleRate)); return; }
+  dragging = { type: 'pan', x0: x, vs0: viewStart, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!dragging || !info) {
+    if (info) { const rect = wave.getBoundingClientRect(); const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      if (y >= 0 && y <= wave.clientHeight && x >= 0 && x <= wave.clientWidth) wave.style.cursor = hitMarker(x) >= 0 ? 'ew-resize' : (y < RULER ? 'copy' : 'crosshair'); }
+    return;
+  }
+  const rect = wave.getBoundingClientRect(), x = e.clientX - rect.left;
+  if (dragging.type === 'marker') {
+    dragging.moved = true; dragging.x = x;
+    const lo = sel > 0 ? markers[sel - 1] + 1 : 1, hi = sel < markers.length - 1 ? markers[sel + 1] - 1 : info.frames - 1;
+    markers[sel] = Math.max(lo, Math.min(hi, Math.round(xToSec(Math.max(0, Math.min(wave.clientWidth, x))) * info.sampleRate)));
+    waveDirty = true; updateRowTimes(sel + 1);
+  } else if (dragging.type === 'pan') {
+    if (Math.abs(x - dragging.x0) > 3) dragging.moved = true;
+    if (dragging.moved) { viewStart = clampView(dragging.vs0 - (x - dragging.x0) / wave.clientWidth * viewDur); waveDirty = true; }
+  }
+});
+window.addEventListener('mouseup', e => {
+  if (!dragging) return;
+  const d = dragging; dragging = null;
+  if (d.type === 'marker') { if (!d.moved) undoStack.pop(); refreshAll(); }
+  else if (d.type === 'pan' && !d.moved) {
+    const rect = wave.getBoundingClientRect();
+    seek(xToSec(e.clientX - rect.left)); sel = -1; renderTable();
+  }
+});
+wave.addEventListener('dblclick', e => {
+  if (!info) return;
+  const rect = wave.getBoundingClientRect(), x = e.clientX - rect.left;
+  if (e.clientY - rect.top < RULER || hitMarker(x) >= 0) return;
+  addMarkerAt(Math.round(xToSec(x) * info.sampleRate));
+});
+let ovDrag = false;
+const ovSeek = e => { const rect = ov.getBoundingClientRect(); const s = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * info.duration; centerOn(s); seek(s); };
+ov.addEventListener('mousedown', e => { if (!info) return; ovDrag = true; ovSeek(e); });
+window.addEventListener('mousemove', e => { if (ovDrag) ovSeek(e); });
+window.addEventListener('mouseup', () => ovDrag = false);
+
+// ===== 再生 =====
+function seek(sec) {
+  if (!info) return;
+  playhead = Math.max(0, Math.min(info.duration, sec));
+  if (audio) audio.currentTime = playhead;
+  highlightCurrentRow();
+}
+function togglePlay() {
+  if (!audio) return;
+  if (audio.paused) { audio.currentTime = playhead; audio.play().catch(err => toast('再生できませんでした：' + err.message)); }
+  else { audio.pause(); playhead = audio.currentTime; }
+}
+function updatePlayBtn() { $('btnPlay').textContent = audio && !audio.paused ? '❚❚ 停止' : '▶ 再生'; }
+$('btnPlay').onclick = togglePlay;
+$('btnHome').onclick = () => { seek(0); centerOn(0); };
+
+// ===== マーカー =====
+function addMarkerAt(fr) {
+  if (!info) return;
+  fr = Math.round(fr);
+  if (fr <= 0 || fr >= info.frames) { toast('ファイルの先頭・末尾にはマーカーを置けません'); return; }
+  if (markers.includes(fr)) { toast('同じ位置にマーカーがあります'); return; }
+  pushUndo();
+  markers.push(fr); markers.sort((a, b) => a - b); sel = markers.indexOf(fr);
+  refreshAll();
+  const row = document.querySelector(`#tbody tr[data-i="${sel + 1}"]`); if (row) row.scrollIntoView({ block: 'nearest' });
+}
+function markAtPlayhead() {
+  if (!info) return;
+  let t = audio && !audio.paused ? audio.currentTime : playhead;
+  if (audio && !audio.paused) t -= (Number($('latency').value) || 0) / 1000;
+  addMarkerAt(t * info.sampleRate);
+}
+function deleteMarker(i) {
+  if (i < 0 || i >= markers.length) return;
+  pushUndo(); markers.splice(i, 1); sel = -1; refreshAll();
+}
+function moveMarker(i, fr) {
+  fr = Math.round(fr);
+  const lo = i > 0 ? markers[i - 1] + 1 : 1, hi = i < markers.length - 1 ? markers[i + 1] - 1 : info.frames - 1;
+  markers[i] = Math.max(lo, Math.min(hi, fr));
+}
+$('btnMark').onclick = markAtPlayhead;
+$('btnAddTime').onclick = addFromInput;
+$('timeIn').addEventListener('keydown', e => { if (e.key === 'Enter') addFromInput(); });
+function addFromInput() {
+  const s = parseTime($('timeIn').value);
+  if (isNaN(s)) { toast('時刻の形式が読めません（例 0:12:34.500）'); return; }
+  if (s >= info.duration) { toast('ファイルの長さを超えています'); return; }
+  addMarkerAt(s * info.sampleRate); $('timeIn').value = ''; centerOn(s);
+}
+
+// ===== 元に戻す =====
+function snapshot() { return { m: markers.slice(), n: names.slice(), k: skips.slice() }; }
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 300) undoStack.shift(); redoStack = []; updateUndoBtns(); }
+function restore(s) { markers = s.m.slice(); names = s.n.slice(); skips = s.k.slice(); sel = -1; refreshAll(); }
+function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+function updateUndoBtns() { $('btnUndo').disabled = !undoStack.length; $('btnRedo').disabled = !redoStack.length; }
+$('btnUndo').onclick = undo; $('btnRedo').onclick = redo;
+
+// ===== 区間の表 =====
+function baseName() { return file ? file.name.replace(/\.wav$/i, '') : 'audio'; }
+function renderTable() {
+  const tb = $('tbody'); tb.innerHTML = '';
+  if (!info) { updateNameCount(); return; }
+  const segs = WAV.segments(markers, info.frames), sr = info.sampleRate;
+  const outs = WAV.fileNames(segs.length, names, baseName(), $('prefixNum').checked);
+  const frag = document.createDocumentFragment();
+  segs.forEach((s, i) => {
+    const tr = document.createElement('tr'); tr.dataset.i = i;
+    if (skips[i]) tr.classList.add('skip');
+    if (i > 0 && sel === i - 1) tr.classList.add('selrow');
+    tr.innerHTML = `<td class="num">${i + 1}</td>
+      <td>${i === 0 ? '<span class="mono">' + fmtTime(0) + '</span>' : `<input class="tin mono" type="text" value="${fmtTime(s.start / sr)}">`}</td>
+      <td class="mono end">${fmtTime(s.end / sr)}</td>
+      <td class="mono len">${fmtTime((s.end - s.start) / sr)}</td>
+      <td><input class="nameIn" type="text" placeholder="（未設定）"></td>
+      <td class="out" title="${escapeHtml(outs[i])}">${escapeHtml(outs[i])}</td>
+      <td><button class="mini play" title="この区間の頭から再生">▶</button></td>
+      <td><input type="checkbox" class="ex" ${skips[i] ? '' : 'checked'} title="書き出す／書き出さない"></td>
+      <td>${i > 0 ? '<button class="mini del" title="この区間の開始マーカーを削除">✕</button>' : ''}</td>`;
+    const nameIn = tr.querySelector('.nameIn'); nameIn.value = names[i] || '';
+    let before = null;
+    nameIn.addEventListener('focus', () => before = snapshot());
+    nameIn.addEventListener('input', () => { names[i] = nameIn.value; while (names.length && !names[names.length-1]) names.pop(); updateOutNames(); autoSave(); });
+    nameIn.addEventListener('change', () => { if (before) { undoStack.push(before); redoStack = []; updateUndoBtns(); before = snapshot(); } });
+    nameIn.addEventListener('keydown', e => { if (e.key === 'Enter' || (e.key === 'ArrowDown') || e.key === 'ArrowUp') {
+      const next = tb.querySelector(`tr[data-i="${i + (e.key === 'ArrowUp' ? -1 : 1)}"] .nameIn`); if (next) { e.preventDefault(); next.focus(); next.select(); } } });
+    const tin = tr.querySelector('.tin');
+    if (tin) {
+      tin.addEventListener('change', () => {
+        const t = parseTime(tin.value);
+        if (isNaN(t)) { toast('時刻の形式が読めません'); tin.value = fmtTime(markers[i - 1] / sr); return; }
+        pushUndo(); moveMarker(i - 1, t * sr); sel = i - 1; refreshAll(); centerOn(markers[i - 1] / sr);
+      });
+      tin.addEventListener('keydown', e => { if (e.key === 'Enter') tin.blur(); });
+      tin.addEventListener('focus', () => { sel = i - 1; centerOn(markers[i - 1] / sr); });
+    }
+    tr.querySelector('.play').onclick = () => { seek(s.start / sr); centerOn(s.start / sr); if (audio.paused) togglePlay(); };
+    tr.querySelector('.ex').onchange = e => { pushUndo(); skips[i] = !e.target.checked; while (skips.length && !skips[skips.length-1]) skips.pop(); refreshAll(); };
+    const del = tr.querySelector('.del'); if (del) del.onclick = () => deleteMarker(i - 1);
+    tr.querySelector('.num').onclick = () => { if (i > 0) sel = i - 1; seek(s.start / sr); centerOn(s.start / sr); renderTable(); };
+    frag.appendChild(tr);
+  });
+  tb.appendChild(frag);
+  highlightCurrentRow(true);
+  updateNameCount();
+}
+function updateRowTimes(rowIdx) {
+  const tr = document.querySelector(`#tbody tr[data-i="${rowIdx}"]`); if (!tr) return;
+  const tin = tr.querySelector('.tin'); if (tin) tin.value = fmtTime(markers[rowIdx - 1] / info.sampleRate);
+}
+function updateOutNames() {
+  const rows = document.querySelectorAll('#tbody tr');
+  const outs = WAV.fileNames(rows.length, names, baseName(), $('prefixNum').checked);
+  rows.forEach((tr, i) => { const td = tr.querySelector('.out'); td.textContent = outs[i]; td.title = outs[i]; });
+  updateNameCount();
+}
+function updateNameCount() {
+  const segN = info ? markers.length + 1 : 0, nameN = names.filter(n => n && n.trim()).length;
+  const lastNamed = names.length;
+  let msg = `区間 ${segN} 個（マーカー ${markers.length} 個）／ 名前 ${nameN} 件`;
+  if (lastNamed > segN) msg += `<br><span class="warn">名前が ${lastNamed - segN} 件余っています。マーカーを追加すると順に使われます。</span>`;
+  else if (info && nameN < segN) msg += `<br>名前のない区間は「${escapeHtml(baseName())}_番号」になります。`;
+  $('nameCount').innerHTML = msg;
+  $('tableNote').innerHTML = info && lastNamed > segN
+    ? `<span class="warn">まだ区間に割り当てられていない名前：</span> ${names.slice(segN).map(n => escapeHtml(n || '（空）')).join(' ／ ')}` : '';
+}
+let lastCur = -1;
+function highlightCurrentRow(force) {
+  if (!info) return;
+  const fr = playhead * info.sampleRate;
+  let cur = 0; while (cur < markers.length && markers[cur] <= fr) cur++;
+  if (cur === lastCur && !force) return;
+  lastCur = cur;
+  document.querySelectorAll('#tbody tr.cur').forEach(r => r.classList.remove('cur'));
+  const tr = document.querySelector(`#tbody tr[data-i="${cur}"]`);
+  if (tr) { tr.classList.add('cur'); if (audio && !audio.paused) tr.scrollIntoView({ block: 'nearest' }); }
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+$('prefixNum').onchange = () => { updateOutNames(); autoSave(); };
+
+function refreshAll() { waveDirty = ovDirty = true; renderTable(); updateUndoBtns(); autoSave(); }
+
+// ===== 名前の一括設定 =====
+$('btnAssign').onclick = () => {
+  const lines = $('bulk').value.split(/\r?\n/).map(s => s.trim()).filter(s => s.length);
+  if (!lines.length) { toast('名前を1行に1つずつ貼り付けてください'); return; }
+  if (names.some(n => n) && !confirm(`今の名前を、貼り付けた ${lines.length} 件で置き換えます。よろしいですか？`)) return;
+  pushUndo(); names = lines; refreshAll(); toast(`${lines.length} 件の名前を割り当てました`);
+};
+$('btnPull').onclick = () => {
+  const n = Math.max(names.length, info ? markers.length + 1 : 0);
+  $('bulk').value = Array.from({ length: n }, (_, i) => names[i] || '').join('\n');
+};
+
+// ===== キーボード =====
+document.addEventListener('keydown', e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox';
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); saveProject(); return; }
+  if (typing) return;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
+  if (!info) return;
+  const sr = info.sampleRate;
+  switch (e.code) {
+    case 'Space': e.preventDefault(); togglePlay(); break;
+    case 'KeyM': case 'Enter': case 'NumpadEnter': e.preventDefault(); markAtPlayhead(); break;
+    case 'ArrowLeft': case 'ArrowRight': {
+      e.preventDefault(); const dir = e.code === 'ArrowLeft' ? -1 : 1;
+      if (e.altKey && sel >= 0) { pushUndo(); moveMarker(sel, markers[sel] + dir * (e.shiftKey ? 0.001 : 0.01) * sr); refreshAll(); }
+      else { const t = (audio.paused ? playhead : audio.currentTime) + dir * (e.shiftKey ? 1 : 5); seek(t); if (t < viewStart || t > viewStart + viewDur) centerOn(t); }
+      break; }
+    case 'BracketLeft': case 'BracketRight': case 'PageUp': case 'PageDown': {
+      e.preventDefault(); const fwd = e.code === 'BracketRight' || e.code === 'PageDown';
+      const fr = playhead * sr; let i;
+      if (fwd) i = markers.findIndex(m => m > fr + 1); else { i = -1; markers.forEach((m, k) => { if (m < fr - 1) i = k; }); }
+      if (i >= 0) { sel = i; seek(markers[i] / sr); centerOn(markers[i] / sr); renderTable(); }
+      else if (!fwd) { sel = -1; seek(0); centerOn(0); renderTable(); }
+      break; }
+    case 'Delete': case 'Backspace': if (sel >= 0) { e.preventDefault(); deleteMarker(sel); } break;
+    case 'Home': e.preventDefault(); seek(0); centerOn(0); break;
+    case 'End': e.preventDefault(); seek(info.duration); centerOn(info.duration); break;
+    case 'Equal': case 'NumpadAdd': case 'Semicolon': $('zoomIn').click(); break;
+    case 'Minus': case 'NumpadSubtract': $('zoomOut').click(); break;
+    case 'Digit0': case 'Numpad0': $('zoomFit').click(); break;
+    case 'Escape': sel = -1; renderTable(); break;
+  }
+});
+
+// ===== 書き出し =====
+let cancelExport = false;
+$('mCancel').onclick = () => { cancelExport = true; };
+$('mClose').onclick = () => $('modal').classList.remove('show');
+$('btnExport').onclick = exportAll;
+
+async function exportAll() {
+  if (!info) return;
+  if (audio && !audio.paused) audio.pause();
+  const segs = WAV.segments(markers, info.frames);
+  const outs = WAV.fileNames(segs.length, names, baseName(), $('prefixNum').checked);
+  const jobs = segs.map((s, i) => ({ ...s, name: outs[i] })).filter((_, i) => !skips[i]);
+  if (!jobs.length) { toast('書き出す区間がありません'); return; }
+  const totalBytes = jobs.reduce((a, j) => a + (j.end - j.start) * info.blockAlign, 0);
+
+  let dir = null;
+  if (window.showDirectoryPicker) {
+    try { dir = await window.showDirectoryPicker({ id: 'wavsplitter-out', mode: 'readwrite' }); }
+    catch (err) { if (err.name === 'AbortError') return; dir = null; }
+  }
+  if (!dir && !confirm(`このブラウザではフォルダを選べないため、${jobs.length} 個のファイルを1つずつダウンロードします。\n（Chrome / Edge の利用をおすすめします）\n続けますか？`)) return;
+
+  if (dir) {
+    const exists = [];
+    for (const j of jobs) { try { await dir.getFileHandle(j.name); exists.push(j.name); } catch (_) {} }
+    if (exists.length && !confirm(`選んだフォルダに同じ名前のファイルが ${exists.length} 個あります（例：${exists[0]}）。\n上書きしますか？`)) return;
+  }
+
+  cancelExport = false;
+  const modal = $('modal'); modal.classList.add('show');
+  $('mTitle').textContent = '書き出し中…'; $('mCancel').style.display = ''; $('mClose').style.display = 'none';
+  let done = 0, doneBytes = 0; const t0 = performance.now();
+  try {
+    for (const j of jobs) {
+      if (cancelExport) break;
+      $('mText').textContent = `${done + 1} / ${jobs.length}　${j.name}`;
+      const dataBytes = (j.end - j.start) * info.blockAlign;
+      const { head, pad } = WAV.header(info.fmtRaw, dataBytes);
+      const body = file.slice(info.dataStart + j.start * info.blockAlign, info.dataStart + j.end * info.blockAlign);
+      const parts = [head, body]; if (pad) parts.push(new Uint8Array(1));
+      const blob = new Blob(parts, { type: 'audio/wav' });
+      if (dir) {
+        const fh = await dir.getFileHandle(j.name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(blob); await w.close();
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = j.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        await new Promise(r => setTimeout(r, 400));
+      }
+      done++; doneBytes += dataBytes;
+      $('mBar').style.width = (doneBytes / totalBytes * 100).toFixed(1) + '%';
+    }
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    $('mTitle').textContent = cancelExport ? `中止しました（${done} 個書き出し済み）` : `完了しました（${done} 個・${sec} 秒）`;
+    $('mText').textContent = dir ? `保存先フォルダ：${dir.name}` : 'ダウンロードフォルダを確認してください';
+  } catch (err) {
+    $('mTitle').textContent = 'エラーで止まりました';
+    $('mText').textContent = `${done} 個書き出し済み。原因：${err.message}`;
+  }
+  $('mCancel').style.display = 'none'; $('mClose').style.display = '';
+}
+
+// ===== 作業の保存・読み込み =====
+function projectData() {
+  return {
+    app: 'WavSplitter', ver: 1,
+    source: file ? { name: file.name, size: file.size, sampleRate: info.sampleRate, frames: info.frames } : null,
+    markers: markers.slice(),
+    markerTimes: info ? markers.map(m => fmtTime(m / info.sampleRate)) : [],
+    names: names.slice(), skips: skips.slice(), prefixNum: $('prefixNum').checked
+  };
+}
+function applyProject(p, fromFile) {
+  if (!p || p.app !== 'WavSplitter') throw new Error('WavSplitterの保存ファイルではありません');
+  let m = (p.markers || []).map(Number);
+  if (info && p.source && p.source.sampleRate && p.source.sampleRate !== info.sampleRate)
+    m = (p.markerTimes || []).map(parseTime).map(t => Math.round(t * info.sampleRate)); // サンプルレートが違う場合は時刻で合わせる
+  if (info) m = m.filter(x => x > 0 && x < info.frames);
+  markers = [...new Set(m)].sort((a, b) => a - b);
+  names = (p.names || []).map(String); skips = (p.skips || []).map(Boolean);
+  $('prefixNum').checked = !!p.prefixNum; sel = -1;
+  if (fromFile && info && p.source && (p.source.name !== file.name || p.source.size !== file.size))
+    toast(`別のWAV（${p.source.name}）用の保存ファイルですが、そのまま読み込みました`);
+}
+function saveProject() {
+  if (!info) return;
+  const blob = new Blob([JSON.stringify(projectData(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = baseName() + '_markers.json';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('マーカーと名前を保存しました');
+}
+async function loadProject(f) {
+  try { const p = JSON.parse(await f.text()); pushUndo(); applyProject(p, true); refreshAll(); toast('読み込みました'); }
+  catch (err) { alert('読み込めませんでした：' + err.message); }
+}
+$('btnSaveProj').onclick = saveProject;
+$('btnLoadProj').onclick = () => $('projIn').click();
+$('projIn').onchange = e => { if (e.target.files[0]) loadProject(e.target.files[0]); e.target.value = ''; };
+
+const autoKey = () => file ? `wavsplitter:${file.name}:${file.size}` : 'wavsplitter:nofile';
+let autoTimer = 0;
+function autoSave() {
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(() => { try { localStorage.setItem(autoKey(), JSON.stringify(projectData())); } catch (_) {} }, 300);
+}
+function restoreAuto() {
+  try {
+    const s = localStorage.getItem(autoKey());
+    if (s) { applyProject(JSON.parse(s), false); toast(`前回の作業（マーカー ${markers.length} 個）を復元しました`); }
+  } catch (_) {}
+}
+
+let toastTimer = 0;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+window.addEventListener('beforeunload', () => { try { localStorage.setItem(autoKey(), JSON.stringify(projectData())); } catch (_) {} });
+
+sizeCanvases(); renderTable();
+</script>
+</body>
+</html>
